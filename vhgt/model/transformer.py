@@ -207,6 +207,7 @@ class VHGT(nn.Module):
         temperature: float = 1.0,
         top_k: int | None = None,
         use_kv_cache: bool = True,
+        wave_kv_manager: "WaveKVManager | None" = None,
     ) -> torch.Tensor:
         """Generate tokens autoregressively.
 
@@ -216,53 +217,65 @@ class VHGT(nn.Module):
             temperature: Sampling temperature.
             top_k: Top-k filtering (None for no filtering).
             use_kv_cache: Whether to use KV cache for faster generation.
+            wave_kv_manager: Optional WaveKVManager for wave-encoded KV cache.
+                When provided, uses compressed wave fields instead of standard
+                KV cache. Falls back to standard cache if None.
 
         Returns:
             Generated token indices [batch, seq + max_new_tokens].
         """
-        kv_caches = None
-
-        if use_kv_cache:
-            # Prefill: process entire prompt
-            logits, _, kv_caches = self(idx, start_pos=0)
+        def _sample(logits):
             logits = logits[:, -1, :] / temperature
-
             if top_k is not None:
                 v, _ = torch.topk(logits, min(top_k, logits.size(-1)))
                 logits[logits < v[:, [-1]]] = float("-inf")
+            return torch.multinomial(F.softmax(logits, dim=-1), num_samples=1)
 
-            probs = F.softmax(logits, dim=-1)
-            idx_next = torch.multinomial(probs, num_samples=1)
-            idx = torch.cat((idx, idx_next), dim=1)
+        if wave_kv_manager is not None:
+            # Wave KV cache: compressed O(n_waves) memory
+            wave_kv_manager.reset()
+            T = idx.size(1)
 
-            # Decode: one token at a time with KV cache
+            # Prefill: process prompt through all layers with wave cache
+            logits, _, new_kv_caches = self(idx, start_pos=0)
+            for i, new_kv in enumerate(new_kv_caches):
+                wave_kv_manager.absorb(i, new_kv, n_new=T)
+            wave_kv_manager.step()
+
+            idx = torch.cat((idx, _sample(logits)), dim=1)
+
+            # Decode: one token at a time with wave-compressed history
+            for _ in range(1, max_new_tokens):
+                start_pos = wave_kv_manager.seq_len
+                kv_caches = [
+                    wave_kv_manager.get_kv(i)
+                    for i in range(self.config.n_layer)
+                ]
+                logits, _, new_kv_caches = self(
+                    idx[:, -1:], kv_caches=kv_caches, start_pos=start_pos,
+                )
+                for i, new_kv in enumerate(new_kv_caches):
+                    wave_kv_manager.absorb(i, new_kv, n_new=1)
+                wave_kv_manager.step()
+
+                idx = torch.cat((idx, _sample(logits)), dim=1)
+
+        elif use_kv_cache:
+            # Standard KV cache: exact, O(seq x dim) memory
+            logits, _, kv_caches = self(idx, start_pos=0)
+            idx = torch.cat((idx, _sample(logits)), dim=1)
+
             for i in range(1, max_new_tokens):
                 start_pos = idx.size(1) - 1
                 logits, _, kv_caches = self(
-                    idx[:, -1:], kv_caches=kv_caches, start_pos=start_pos
+                    idx[:, -1:], kv_caches=kv_caches, start_pos=start_pos,
                 )
-                logits = logits[:, -1, :] / temperature
-
-                if top_k is not None:
-                    v, _ = torch.topk(logits, min(top_k, logits.size(-1)))
-                    logits[logits < v[:, [-1]]] = float("-inf")
-
-                probs = F.softmax(logits, dim=-1)
-                idx_next = torch.multinomial(probs, num_samples=1)
-                idx = torch.cat((idx, idx_next), dim=1)
+                idx = torch.cat((idx, _sample(logits)), dim=1)
         else:
             # No KV cache: full recompute each step
             for _ in range(max_new_tokens):
                 idx_cond = idx if idx.size(1) <= self.config.block_size else idx[:, -self.config.block_size:]
                 logits, _, _ = self(idx_cond)
-                logits = logits[:, -1, :] / temperature
-
-                if top_k is not None:
-                    v, _ = torch.topk(logits, min(top_k, logits.size(-1)))
-                    logits[logits < v[:, [-1]]] = float("-inf")
-
-                probs = F.softmax(logits, dim=-1)
-                idx_next = torch.multinomial(probs, num_samples=1)
-                idx = torch.cat((idx, idx_next), dim=1)
+                idx = torch.cat((idx, _sample(logits)), dim=1)
 
         return idx

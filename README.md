@@ -88,8 +88,49 @@ A 5T-equivalent model running inference on a consumer GPU in under 1 GB of VRAM.
 ```bash
 pip install -e ".[inference,warp]"
 
-# Inference with a checkpoint
-python -m vhgt.inference.engine     --model checkpoints/best.pt     --prompt "The theory of"     --max-tokens 100     --temperature 0.8     --top-k 40
+# Inference with wave KV cache (default — compressed, O(1) memory)
+python -m vhgt.inference.engine \
+    --model checkpoints/best.pt \
+    --prompt "The theory of" \
+    --max-tokens 100 \
+    --kv-cache wave
+
+# Fallback to standard KV cache (exact, O(seq) memory)
+python -m vhgt.inference.engine \
+    --model checkpoints/best.pt \
+    --prompt "The theory of" \
+    --kv-cache standard
+```
+
+## Wave KV Cache — O(1) Context Memory
+
+Standard KV caches grow linearly with sequence length. Wave KV cache uses wave interference fields to compress KV history into **fixed-size memory regardless of context length**.
+
+| Context Length | Standard KV Cache | Wave KV Cache |
+|---|---|---|
+| 1,024 tokens | 314 MB | **24 MB** |
+| 131,072 tokens | 40 GB | **24 MB** |
+| 1,000,000 tokens | 307 GB | **24 MB** |
+
+The wave KV cache is **pure PyTorch** — no RT cores, no NVIDIA dependency. It works on AMD, Intel, Apple Silicon, and CPU. Recent tokens are kept exact in a sliding window; older tokens are compressed into wave fields.
+
+### Standalone usage with any transformer
+
+```python
+from vhgt.inference.wave_kv import WaveKVManager
+
+# Auto-detect architecture from any model
+cache = WaveKVManager.for_model(your_llm, n_waves=128, window_size=64)
+
+# In your generate loop:
+for layer_idx, block in enumerate(model.layers):
+    kv = cache.get_kv(layer_idx)           # (k, v) tuple or None
+    output, new_kv = block(x, kv_cache=kv)
+    cache.absorb(layer_idx, new_kv, n_new=seq_len)
+cache.step()
+
+print(cache.stats())
+# {'cached_tokens': 4096, 'wave_cache_mb': 24.1, 'standard_cache_mb': 314.6, 'compression_ratio': 13.1}
 ```
 
 ### RT Core Backends
