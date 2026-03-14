@@ -1,0 +1,58 @@
+# Python
+__pycache__/
+*.py[cod]
+*.class
+*.so
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Artifacts
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+wandb/
+runs/
+
+# Data
+data/
+*.npy
+*.npz
+*.h5
+*.hdf5
+
+# Logs
+*.log
+logs/
+
+# Compiled
+*.cubin
+*.ptx
+.triton/
+
+# LaTeX build artifacts
+*.aux
+*.out
+*.toc
+*.bbl
+*.blg
+*.fls
+*.fdb_latexmk
+*.synctex.gz
