@@ -1,21 +1,13 @@
 # Core
 torch>=2.4.0
-warp-lang>=1.4.0
-triton>=3.0.0
 numpy>=1.26.0
 
-# Training
+# RT Core backend (Warp fallback — works on any RTX GPU)
+warp-lang>=1.4.0
+
+# Inference (tokenization)
 transformers>=4.45.0
-datasets>=3.0.0
-wandb>=0.18.0
-
-# Flash Attention (Blackwell)
-flash-attn>=2.7.0
-
-# Benchmarking
-matplotlib>=3.9.0
-pandas>=2.2.0
+tiktoken>=0.7.0
 
 # Testing
 pytest>=8.0.0
-pytest-benchmark>=4.0.0

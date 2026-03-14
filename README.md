@@ -104,6 +104,24 @@ VHGPT auto-detects the best available backend:
 cd vhgt/optix && bash install.sh
 ```
 
+## Docker
+
+```bash
+# Build
+docker build -t vhgpt .
+
+# Run inference with a checkpoint
+docker run --gpus all -v /path/to/checkpoints:/models vhgpt \
+    --model /models/best.pt \
+    --prompt "The theory of" \
+    --max-tokens 100
+
+# Interactive shell
+docker run --gpus all -it --entrypoint bash vhgpt
+```
+
+Requires [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html) for GPU passthrough.
+
 ## Scaling Properties
 
 | Model | Dense Equivalent | Wave Params | Total VRAM |
